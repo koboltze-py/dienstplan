@@ -1788,10 +1788,18 @@ class DienstplanView(QWidget):
         self.btn_toggle.clicked.connect(self._toggle_ansicht)
         toolbar.addWidget(self.btn_toggle)
 
-        # Import / Export
+        # Import / Sync / Export
         self.btn_import = QPushButton("Importieren")
         self.btn_import.clicked.connect(self._oeffne_import)
         toolbar.addWidget(self.btn_import)
+
+        self.btn_sync = QPushButton("🔄 Excel synchronisieren")
+        self.btn_sync.setProperty("secondary", "true")
+        self.btn_sync.setToolTip(
+            "Excel-Datei einlesen und Abweichungen zum DB-Stand anzeigen"
+        )
+        self.btn_sync.clicked.connect(self._oeffne_sync)
+        toolbar.addWidget(self.btn_sync)
 
         self.btn_export = QPushButton("Exportieren")
         self.btn_export.setProperty("secondary", "true")
@@ -1906,6 +1914,13 @@ class DienstplanView(QWidget):
     def _oeffne_import(self):
         from import_dialog import ImportDialog
         dialog = ImportDialog(parent=self)
+        if dialog.exec() == QDialog.Accepted:
+            self._lade_schicht_codes()
+            self._lade_daten()
+
+    def _oeffne_sync(self):
+        from excel_sync_dialog import ExcelSyncDialog
+        dialog = ExcelSyncDialog(parent=self)
         if dialog.exec() == QDialog.Accepted:
             self._lade_schicht_codes()
             self._lade_daten()

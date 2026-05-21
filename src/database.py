@@ -1138,6 +1138,90 @@ def get_originale_aenderungen_monat(
 
 
 # ──────────────────────────────────────────────────────────────────────────────
+# Excel-Synchronisation: Eintrag anlegen / aktualisieren
+# ──────────────────────────────────────────────────────────────────────────────
+
+def erstelle_oder_aktualisiere_sync_eintrag(
+    monat_id: int,
+    mitarbeiter_id: int,
+    datum: str,
+    code: str,
+    beginn: str = "",
+    ende: str = "",
+    benutzer: str = "",
+) -> int:
+    """
+    Erstellt oder aktualisiert einen Dienstplan-Eintrag im Rahmen der
+    Excel-Synchronisation. Reaktiviert ggf. soft-gelöschte Einträge.
+    Gibt die Eintrag-ID zurück. Schreibt Audit-Log.
+    """
+    try:
+        sys_user = os.getlogin()
+    except Exception:
+        sys_user = os.environ.get("USERNAME", "unbekannt")
+    benutzer = benutzer.strip() or sys_user
+
+    with get_connection() as conn:
+        existiert = conn.execute(
+            """
+            SELECT id, ist_entfernt FROM dienstplan_eintraege
+            WHERE monat_id=? AND mitarbeiter_id=? AND datum=?
+            """,
+            (monat_id, mitarbeiter_id, datum),
+        ).fetchone()
+
+        ma = conn.execute(
+            "SELECT nachname, vorname FROM mitarbeiter WHERE id=?",
+            (mitarbeiter_id,),
+        ).fetchone()
+        ma_name = f"{ma['nachname']} {ma['vorname']}" if ma else f"MA-ID {mitarbeiter_id}"
+
+        if existiert:
+            conn.execute(
+                """
+                UPDATE dienstplan_eintraege SET
+                    schicht_code=?, beginn_zeit=?, ende_zeit=?,
+                    ist_geaendert=1, geaendert_von=?,
+                    ist_entfernt=0,
+                    updated_at=datetime('now')
+                WHERE id=?
+                """,
+                (code, beginn, ende, benutzer, existiert["id"]),
+            )
+            _log_change_with_user(
+                conn, benutzer, "SYNC", "dienstplan_eintraege", existiert["id"],
+                beschreibung=(
+                    f"Excel-Sync: {ma_name} am {datum}: "
+                    f"Eintrag gesetzt auf {code} {beginn}–{ende}"
+                ),
+                grund="Excel-Synchronisation",
+            )
+            conn.commit()
+            return existiert["id"]
+        else:
+            cur = conn.execute(
+                """
+                INSERT INTO dienstplan_eintraege
+                    (monat_id, mitarbeiter_id, datum, schicht_code,
+                     beginn_zeit, ende_zeit, ist_geaendert, geaendert_von)
+                VALUES (?, ?, ?, ?, ?, ?, 1, ?)
+                """,
+                (monat_id, mitarbeiter_id, datum, code, beginn, ende, benutzer),
+            )
+            new_id = cur.lastrowid
+            _log_change_with_user(
+                conn, benutzer, "SYNC", "dienstplan_eintraege", new_id,
+                beschreibung=(
+                    f"Excel-Sync: {ma_name} am {datum}: "
+                    f"Eintrag neu angelegt ({code} {beginn}–{ende})"
+                ),
+                grund="Excel-Synchronisation",
+            )
+            conn.commit()
+            return new_id
+
+
+# ──────────────────────────────────────────────────────────────────────────────
 # Einstellungen
 # ──────────────────────────────────────────────────────────────────────────────
 
