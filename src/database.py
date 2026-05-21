@@ -1071,6 +1071,72 @@ def get_original_fuer_eintrag(eintrag_id: int) -> dict | None:
         return None
 
 
+def get_eintraege_zeitraum(
+    von_datum: str, bis_datum: str, name_suche: str = ""
+) -> list[sqlite3.Row]:
+    """Alle Einträge im Zeitraum [von_datum, bis_datum], optional nach Name gefiltert.
+    Sortierung: Nachname, Vorname, Datum."""
+    with get_connection() as conn:
+        sql = """
+            SELECT
+                de.id, de.datum, de.schicht_code, de.beginn_zeit, de.ende_zeit,
+                de.ist_geaendert, de.geaendert_von, de.ist_entfernt,
+                m.id AS mitarbeiter_id, m.nachname, m.vorname, m.gruppe
+            FROM dienstplan_eintraege de
+            JOIN mitarbeiter m ON m.id = de.mitarbeiter_id
+            WHERE de.datum BETWEEN ? AND ?
+        """
+        params: list = [von_datum, bis_datum]
+        if name_suche.strip():
+            sql += " AND (m.nachname LIKE ? OR m.vorname LIKE ?)"
+            params += [f"%{name_suche.strip()}%", f"%{name_suche.strip()}%"]
+        sql += " ORDER BY m.nachname, m.vorname, de.datum"
+        return conn.execute(sql, params).fetchall()
+
+
+def get_originale_aenderungen_monat(
+    jahr: int, monat: int
+) -> dict[int, dict]:
+    """Gibt pro geändertem Eintrag den ältesten bekannten Originalzustand zurück.
+    Rückgabe: {eintrag_id: {"alter_dienst": ..., "alte_beginn": ..., "alte_ende": ...}}"""
+    monat_prefix = f"{jahr:04d}-{monat:02d}-%"
+    with get_connection() as conn:
+        eintrag_ids = [
+            r[0] for r in conn.execute(
+                "SELECT id FROM dienstplan_eintraege WHERE datum LIKE ? AND ist_geaendert = 1",
+                (monat_prefix,),
+            ).fetchall()
+        ]
+        if not eintrag_ids:
+            return {}
+        placeholder = ",".join("?" * len(eintrag_ids))
+        rows = conn.execute(
+            f"""
+            SELECT datensatz_id, kontext FROM changes
+            WHERE tabelle = 'dienstplan_eintraege'
+              AND aktion = 'EDIT'
+              AND datensatz_id IN ({placeholder})
+            ORDER BY datensatz_id, zeitstempel ASC
+            """,
+            eintrag_ids,
+        ).fetchall()
+    result: dict[int, dict] = {}
+    for row in rows:
+        eid = row["datensatz_id"]
+        if eid in result:
+            continue  # nur den ältesten Eintrag behalten
+        try:
+            k = json.loads(row["kontext"] or "{}")
+            result[eid] = {
+                "alter_dienst": k.get("alter_dienst", ""),
+                "alte_beginn":  k.get("alte_beginn", ""),
+                "alte_ende":    k.get("alte_ende", ""),
+            }
+        except Exception:
+            pass
+    return result
+
+
 # ──────────────────────────────────────────────────────────────────────────────
 # Einstellungen
 # ──────────────────────────────────────────────────────────────────────────────

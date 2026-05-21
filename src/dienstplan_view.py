@@ -584,6 +584,144 @@ class MitarbeiterHinzufuegenDialog(QDialog):
         self.accept()
 
 
+# ── Zeitraum-Suche-Dialog ─────────────────────────────────────────────────────
+
+class ZeitraumSucheDialog(QDialog):
+    """Sucht alle Dienste eines Mitarbeiters in einem frei definierbaren Zeitraum."""
+
+    def __init__(self, name_filter: str = "", parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Zeitraum-Suche")
+        self.setMinimumWidth(780)
+        self.setMinimumHeight(520)
+        self.setModal(True)
+        self._build_ui(name_filter)
+
+    def _build_ui(self, name_filter: str):
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(12, 12, 12, 12)
+        layout.setSpacing(8)
+
+        # ── Filterzeile ──────────────────────────────────────────────────────
+        filter_layout = QHBoxLayout()
+        filter_layout.addWidget(QLabel("Name:"))
+        self.edt_name = QLineEdit(name_filter)
+        self.edt_name.setPlaceholderText("Name eingeben …")
+        self.edt_name.setMinimumWidth(150)
+        self.edt_name.returnPressed.connect(self._suchen)
+        filter_layout.addWidget(self.edt_name)
+
+        filter_layout.addSpacing(12)
+        filter_layout.addWidget(QLabel("Von:"))
+        self.datum_von = QDateEdit()
+        self.datum_von.setCalendarPopup(True)
+        self.datum_von.setDisplayFormat("dd.MM.yyyy")
+        self.datum_von.setDate(QDate.currentDate().addDays(-14))
+        filter_layout.addWidget(self.datum_von)
+
+        filter_layout.addWidget(QLabel("Bis:"))
+        self.datum_bis = QDateEdit()
+        self.datum_bis.setCalendarPopup(True)
+        self.datum_bis.setDisplayFormat("dd.MM.yyyy")
+        self.datum_bis.setDate(QDate.currentDate().addDays(14))
+        filter_layout.addWidget(self.datum_bis)
+
+        filter_layout.addSpacing(8)
+        self.btn_suchen = QPushButton("Suchen")
+        self.btn_suchen.clicked.connect(self._suchen)
+        filter_layout.addWidget(self.btn_suchen)
+        filter_layout.addStretch()
+        layout.addLayout(filter_layout)
+
+        # ── Ergebnis-Tabelle ─────────────────────────────────────────────────
+        self.tabelle = QTableWidget()
+        self.tabelle.setColumnCount(7)
+        self.tabelle.setHorizontalHeaderLabels(
+            ["Name", "Datum", "Dienst", "Von", "Bis", "Geändert", "Entfernt"]
+        )
+        hdr = self.tabelle.horizontalHeader()
+        hdr.setSectionResizeMode(0, QHeaderView.Stretch)
+        hdr.setSectionResizeMode(1, QHeaderView.ResizeToContents)
+        hdr.setSectionResizeMode(2, QHeaderView.Fixed); hdr.resizeSection(2, 65)
+        hdr.setSectionResizeMode(3, QHeaderView.Fixed); hdr.resizeSection(3, 65)
+        hdr.setSectionResizeMode(4, QHeaderView.Fixed); hdr.resizeSection(4, 65)
+        hdr.setSectionResizeMode(5, QHeaderView.Fixed); hdr.resizeSection(5, 72)
+        hdr.setSectionResizeMode(6, QHeaderView.Fixed); hdr.resizeSection(6, 72)
+        self.tabelle.verticalHeader().setVisible(False)
+        self.tabelle.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.tabelle.setSelectionBehavior(QTableWidget.SelectRows)
+        self.tabelle.setAlternatingRowColors(False)
+        self.tabelle.setStyleSheet("""
+            QTableWidget { font-size: 12px; gridline-color: #e8ecf0; }
+            QHeaderView::section {
+                background-color: #f0f4f8;
+                color: #1a2b3c;
+                border-bottom: 1px solid #c8d4e0;
+                padding: 3px 6px;
+                font-weight: bold;
+            }
+        """)
+        layout.addWidget(self.tabelle)
+
+        self.lbl_status = QLabel("")
+        self.lbl_status.setStyleSheet(
+            f"color: {CD.HELL_TEXT_MUTED}; font-size: 10pt; padding: 2px 0;"
+        )
+        layout.addWidget(self.lbl_status)
+
+        btn_box = QHBoxLayout()
+        btn_box.addStretch()
+        btn_schliessen = QPushButton("Schließen")
+        btn_schliessen.setProperty("secondary", "true")
+        btn_schliessen.clicked.connect(self.reject)
+        btn_box.addWidget(btn_schliessen)
+        layout.addLayout(btn_box)
+
+        if name_filter.strip():
+            self._suchen()
+
+    def _suchen(self):
+        name = self.edt_name.text().strip()
+        von  = self.datum_von.date().toString("yyyy-MM-dd")
+        bis  = self.datum_bis.date().toString("yyyy-MM-dd")
+        try:
+            eintraege = db.get_eintraege_zeitraum(von, bis, name)
+        except Exception as exc:
+            QMessageBox.critical(self, "Fehler", f"Suche fehlgeschlagen:\n{exc}")
+            return
+
+        self.tabelle.setRowCount(len(eintraege))
+        for zeile, row in enumerate(eintraege):
+            e = dict(row)
+            name_text = f"{e.get('nachname', '')} {e.get('vorname', '')}".strip()
+            vals = [
+                name_text,
+                _format_datum(e.get("datum", "")),
+                e.get("schicht_code", "") or "",
+                e.get("beginn_zeit", "") or "",
+                e.get("ende_zeit", "") or "",
+                "✓" if e.get("ist_geaendert") else "",
+                "✕" if e.get("ist_entfernt") else "",
+            ]
+            for col, val in enumerate(vals):
+                item = QTableWidgetItem(val)
+                if col >= 2:
+                    item.setTextAlignment(Qt.AlignCenter)
+                if e.get("ist_entfernt"):
+                    item.setBackground(QColor("#E0E0E0"))
+                    item.setForeground(QColor("#888888"))
+                elif e.get("ist_geaendert"):
+                    item.setBackground(QColor("#FFF3CD"))
+                    item.setForeground(QColor("#5c4200"))
+                self.tabelle.setItem(zeile, col, item)
+
+        self.lbl_status.setText(
+            f"{len(eintraege)} Einträge  ·  "
+            f"{_format_datum(von)} – {_format_datum(bis)}"
+            + (f"  ·  Name: \"{name}\"" if name else "")
+        )
+
+
 # ── Tagesplan-Widget (Nesk3-Stil) ────────────────────────────────────────────
 
 class TagesplanWidget(QWidget):
@@ -651,11 +789,16 @@ class TagesplanWidget(QWidget):
             ["Kategorie", "Name", "Dienst", "Von", "Bis"]
         )
         hdr = self.tabelle.horizontalHeader()
-        hdr.setSectionResizeMode(0, QHeaderView.ResizeToContents)
-        hdr.setSectionResizeMode(1, QHeaderView.Stretch)
-        hdr.setSectionResizeMode(2, QHeaderView.ResizeToContents)
-        hdr.setSectionResizeMode(3, QHeaderView.ResizeToContents)
-        hdr.setSectionResizeMode(4, QHeaderView.ResizeToContents)
+        hdr.setSectionResizeMode(0, QHeaderView.Fixed)
+        hdr.resizeSection(0, 75)
+        hdr.setSectionResizeMode(1, QHeaderView.Interactive)
+        hdr.resizeSection(1, 155)
+        hdr.setSectionResizeMode(2, QHeaderView.Fixed)
+        hdr.resizeSection(2, 65)
+        hdr.setSectionResizeMode(3, QHeaderView.Fixed)
+        hdr.resizeSection(3, 70)
+        hdr.setSectionResizeMode(4, QHeaderView.Fixed)
+        hdr.resizeSection(4, 70)
         self.tabelle.verticalHeader().setVisible(False)
         self.tabelle.verticalHeader().setDefaultSectionSize(20)
         self.tabelle.setSelectionBehavior(QTableWidget.SelectRows)
@@ -671,6 +814,7 @@ class TagesplanWidget(QWidget):
             QTableWidget::item { padding: 1px 6px; }
             QHeaderView::section {
                 background-color: #f0f4f8;
+                color: #1a2b3c;
                 border: none;
                 border-bottom: 1px solid #c8d4e0;
                 padding: 3px 6px;
@@ -1281,6 +1425,7 @@ class MonatsplanWidget(QWidget):
         self._schicht_codes: dict = {}
         self._eintrag_id_map: dict = {}
         self._ma_id_map: dict = {}
+        self._aenderungszeilen: set = set()
         self._aktuelles_jahr  = 0
         self._aktueller_monat = 0
         self._build_ui()
@@ -1294,12 +1439,12 @@ class MonatsplanWidget(QWidget):
         self.tabelle.setAlternatingRowColors(True)
         self.tabelle.setSelectionBehavior(QTableWidget.SelectItems)
         self.tabelle.setEditTriggers(QTableWidget.NoEditTriggers)
-        self.tabelle.horizontalHeader().setDefaultSectionSize(42)
-        self.tabelle.verticalHeader().setDefaultSectionSize(28)
+        self.tabelle.horizontalHeader().setDefaultSectionSize(54)
+        self.tabelle.verticalHeader().setDefaultSectionSize(40)
         self.tabelle.horizontalHeader().setStretchLastSection(False)
         self.tabelle.verticalHeader().setVisible(False)
         self.tabelle.setShowGrid(True)
-        self.tabelle.setWordWrap(False)
+        self.tabelle.setWordWrap(True)
         self.tabelle.itemDoubleClicked.connect(self._doppelklick)
         layout.addWidget(self.tabelle)
 
@@ -1322,25 +1467,44 @@ class MonatsplanWidget(QWidget):
         self._render(eintraege, jahr, monat)
 
     def _render(self, eintraege: list, jahr: int, monat: int):
-        tage        = calendar.monthrange(jahr, monat)[1]
-        wochentage  = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"]
+        tage       = calendar.monthrange(jahr, monat)[1]
+        wochentage = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"]
 
+        # MA-Daten aufbauen
         ma_dict: dict[int, dict] = {}
         for e in eintraege:
             mid = e["mitarbeiter_id"]
             if mid not in ma_dict:
                 e_keys = e.keys()
                 ma_dict[mid] = {
-                    "nachname":     e["nachname"],
-                    "vorname":      e["vorname"],
-                    "gruppe":       e["gruppe"] if "gruppe" in e_keys else "",
+                    "nachname":       e["nachname"],
+                    "vorname":        e["vorname"],
+                    "gruppe":         e["gruppe"] if "gruppe" in e_keys else "",
                     "beschaeftigung": e["beschaeftigung"] if "beschaeftigung" in e_keys else "",
-                    "eintraege":    {},
+                    "eintraege":      {},
                 }
             ma_dict[mid]["eintraege"][e["datum"]] = dict(e)
 
-        self.tabelle.setRowCount(len(ma_dict))
+        # Originalzustände geänderter Einträge laden
+        try:
+            originale = db.get_originale_aenderungen_monat(jahr, monat)
+        except Exception:
+            originale = {}
+
+        # Prüfen welche MAs geänderte Einträge haben (für extra Zeile)
+        def _hat_aenderungen(ma_info: dict) -> bool:
+            return any(
+                ma_info["eintraege"].get(
+                    f"{jahr:04d}-{monat:02d}-{t:02d}", {}
+                ).get("ist_geaendert")
+                for t in range(1, tage + 1)
+            )
+
+        ma_liste = list(ma_dict.items())
+        zeilen_gesamt = sum(2 if _hat_aenderungen(info) else 1 for _, info in ma_liste)
+
         self.tabelle.setColumnCount(2 + tage)
+        self.tabelle.setRowCount(zeilen_gesamt)
 
         header = ["Mitarbeiter", "Gr."]
         for tag in range(1, tage + 1):
@@ -1350,31 +1514,46 @@ class MonatsplanWidget(QWidget):
         self.tabelle.setColumnWidth(self.NAME_COL, 180)
         self.tabelle.setColumnWidth(self.GRUPPE_COL, 50)
 
-        self._eintrag_id_map = {}
-        self._ma_id_map      = {}
+        self._eintrag_id_map  = {}
+        self._ma_id_map       = {}
+        self._aenderungszeilen = set()
 
-        for zeile, (mid, ma_info) in enumerate(ma_dict.items()):
-            self._ma_id_map[zeile] = mid
+        orig_font = QFont()
+        orig_font.setItalic(True)
+        orig_font.setPointSize(8)
+
+        tabellen_zeile = 0
+        for mid, ma_info in ma_liste:
+            self._ma_id_map[tabellen_zeile] = mid
 
             name_item = QTableWidgetItem(
                 f"{ma_info['nachname']} {ma_info['vorname']}"
             )
             name_item.setData(Qt.UserRole, mid)
-            self.tabelle.setItem(zeile, self.NAME_COL, name_item)
+            self.tabelle.setItem(tabellen_zeile, self.NAME_COL, name_item)
 
             gruppe_item = QTableWidgetItem(ma_info.get("gruppe", ""))
             gruppe_item.setTextAlignment(Qt.AlignCenter)
-            self.tabelle.setItem(zeile, self.GRUPPE_COL, gruppe_item)
+            self.tabelle.setItem(tabellen_zeile, self.GRUPPE_COL, gruppe_item)
 
             for tag in range(1, tage + 1):
                 datum_str  = f"{jahr:04d}-{monat:02d}-{tag:02d}"
                 eintrag    = ma_info["eintraege"].get(datum_str, {})
                 code       = eintrag.get("schicht_code", "") or ""
+                beginn     = eintrag.get("beginn_zeit", "") or ""
+                ende       = eintrag.get("ende_zeit", "") or ""
                 geaendert  = eintrag.get("ist_geaendert", 0)
                 kommentar  = eintrag.get("kommentar", "") or ""
                 eintrag_id = eintrag.get("id")
 
-                item = QTableWidgetItem(code)
+                # Zelltext: Code + Uhrzeiten (zweizeilig)
+                if code and beginn:
+                    zeiten = f"{beginn}–{ende}" if ende else beginn
+                    cell_text = f"{code}\n{zeiten}"
+                else:
+                    cell_text = code
+
+                item = QTableWidgetItem(cell_text)
                 item.setTextAlignment(Qt.AlignCenter)
                 item.setData(Qt.UserRole,     eintrag_id)
                 item.setData(Qt.UserRole + 1, datum_str)
@@ -1395,9 +1574,52 @@ class MonatsplanWidget(QWidget):
                 if wt >= 5 and not code:
                     item.setBackground(QColor("#F0E8E8"))
 
-                self.tabelle.setItem(zeile, self.TAG_START + tag - 1, item)
+                self.tabelle.setItem(tabellen_zeile, self.TAG_START + tag - 1, item)
                 if eintrag_id:
-                    self._eintrag_id_map[(zeile, tag)] = eintrag_id
+                    self._eintrag_id_map[(tabellen_zeile, tag)] = eintrag_id
+
+            tabellen_zeile += 1
+
+            # Änderungszeile: Originalzustände der geänderten Tage anzeigen
+            if _hat_aenderungen(ma_info):
+                self._aenderungszeilen.add(tabellen_zeile)
+                self.tabelle.verticalHeader().resizeSection(tabellen_zeile, 24)
+
+                orig_label = QTableWidgetItem("  ↕ Original")
+                orig_label.setForeground(QColor("#888888"))
+                orig_label.setFont(orig_font)
+                orig_label.setFlags(Qt.ItemIsEnabled)
+                self.tabelle.setItem(tabellen_zeile, self.NAME_COL, orig_label)
+
+                gr_platz = QTableWidgetItem("")
+                gr_platz.setFlags(Qt.ItemIsEnabled)
+                self.tabelle.setItem(tabellen_zeile, self.GRUPPE_COL, gr_platz)
+
+                for tag in range(1, tage + 1):
+                    datum_str  = f"{jahr:04d}-{monat:02d}-{tag:02d}"
+                    eintrag    = ma_info["eintraege"].get(datum_str, {})
+                    eintrag_id = eintrag.get("id")
+                    if eintrag_id and eintrag.get("ist_geaendert") and eintrag_id in originale:
+                        orig       = originale[eintrag_id]
+                        orig_code  = orig.get("alter_dienst", "")
+                        orig_beg   = orig.get("alte_beginn", "")
+                        orig_end   = orig.get("alte_ende", "")
+                        if orig_code and orig_beg:
+                            z = f"{orig_beg}–{orig_end}" if orig_end else orig_beg
+                            orig_text = f"{orig_code}\n{z}"
+                        else:
+                            orig_text = orig_code
+                        it = QTableWidgetItem(orig_text)
+                        it.setTextAlignment(Qt.AlignCenter)
+                        it.setBackground(QColor("#FFF3CD"))
+                        it.setForeground(QColor("#856404"))
+                        it.setFont(orig_font)
+                        it.setFlags(Qt.ItemIsEnabled)
+                        self.tabelle.setItem(
+                            tabellen_zeile, self.TAG_START + tag - 1, it
+                        )
+
+                tabellen_zeile += 1
 
         monate = [
             "Januar", "Februar", "März", "April", "Mai", "Juni",
@@ -1412,6 +1634,9 @@ class MonatsplanWidget(QWidget):
         zeile  = self.tabelle.row(item)
         spalte = self.tabelle.column(item)
         if spalte < self.TAG_START:
+            return
+        # Änderungszeilen (Originalzeile) sind nicht bearbeitbar
+        if zeile in self._aenderungszeilen:
             return
 
         eintrag_id = item.data(Qt.UserRole)
@@ -1432,7 +1657,7 @@ class MonatsplanWidget(QWidget):
             "nachname":     teile[0] if teile else "",
             "vorname":      teile[1] if len(teile) > 1 else "",
             "datum":        datum_str,
-            "schicht_code": item.text(),
+            "schicht_code": item.text().split("\n")[0],
             "beginn_zeit":  "",
             "ende_zeit":    "",
         }
@@ -1447,9 +1672,8 @@ class MonatsplanWidget(QWidget):
             QMessageBox.critical(self, "Fehler", f"Speichern fehlgeschlagen:\n{exc}")
             return
 
-        item.setText(d["dienst"])
-        item.setBackground(QColor("#FFD700"))
-        item.setForeground(QColor("#333333"))
+        # Nach Änderung kompletten Monat neu laden (Änderungszeile aktualisieren)
+        self.lade_monat(self._aktuelles_jahr, self._aktueller_monat, self._schicht_codes)
 
         mw = self.window()
         if mw and hasattr(mw, "set_status"):
@@ -1549,6 +1773,12 @@ class DienstplanView(QWidget):
         self.edt_suche.textChanged.connect(self._filter_tagesplan)
         toolbar.addWidget(self.edt_suche)
 
+        self.btn_zeitraum_suche = QPushButton("🔍 Zeitraum")
+        self.btn_zeitraum_suche.setProperty("secondary", "true")
+        self.btn_zeitraum_suche.setToolTip("Dienste eines Mitarbeiters im Zeitraum anzeigen")
+        self.btn_zeitraum_suche.clicked.connect(self._oeffne_zeitraum_suche)
+        toolbar.addWidget(self.btn_zeitraum_suche)
+
         toolbar.addSpacing(8)
 
         # Ansicht-Toggle
@@ -1631,6 +1861,7 @@ class DienstplanView(QWidget):
             self.btn_next.setVisible(False)
             self.datum_edit.setVisible(False)
             self.edt_suche.setVisible(False)
+            self.btn_zeitraum_suche.setVisible(False)
             self.btn_monat_prev.setVisible(True)
             self.btn_monat_next.setVisible(True)
         else:
@@ -1641,6 +1872,7 @@ class DienstplanView(QWidget):
             self.btn_next.setVisible(True)
             self.datum_edit.setVisible(True)
             self.edt_suche.setVisible(True)
+            self.btn_zeitraum_suche.setVisible(True)
             self.btn_monat_prev.setVisible(False)
             self.btn_monat_next.setVisible(False)
         self._lade_daten()
@@ -1660,6 +1892,14 @@ class DienstplanView(QWidget):
             name_item = tabelle.item(zeile, 1)
             name = name_item.text().lower() if name_item else ""
             tabelle.setRowHidden(zeile, bool(suche and suche not in name))
+
+    # ── Zeitraum-Suche ───────────────────────────────────────────────────────
+
+    def _oeffne_zeitraum_suche(self):
+        """Zeitraum-Suchdialog öffnen, Name-Filter vorbelegen."""
+        name = self.edt_suche.text().strip()
+        dlg = ZeitraumSucheDialog(name_filter=name, parent=self)
+        dlg.exec()
 
     # ── Import / Export ──────────────────────────────────────────────────────
 
