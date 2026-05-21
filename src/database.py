@@ -9,6 +9,7 @@ import sqlite3
 import json
 import os
 import shutil
+import calendar as _cal
 from pathlib import Path
 from datetime import datetime
 
@@ -313,6 +314,23 @@ def get_mitarbeiter_by_name(nachname: str, vorname: str) -> sqlite3.Row | None:
             "SELECT * FROM mitarbeiter WHERE nachname=? AND vorname=?",
             (nachname, vorname),
         ).fetchone()
+
+
+def suche_mitarbeiter(suchtext: str) -> list[sqlite3.Row]:
+    """Sucht aktive Mitarbeiter nach Vor- oder Nachname (LIKE-Suche)."""
+    with get_connection() as conn:
+        t = f"%{suchtext.strip()}%"
+        return conn.execute(
+            """
+            SELECT * FROM mitarbeiter
+            WHERE aktiv = 1
+              AND (nachname LIKE ? OR vorname LIKE ?
+                   OR (nachname || ' ' || vorname) LIKE ?
+                   OR (vorname  || ' ' || nachname) LIKE ?)
+            ORDER BY nachname, vorname
+            """,
+            (t, t, t, t),
+        ).fetchall()
 
 
 def insert_mitarbeiter(
@@ -1092,6 +1110,27 @@ def get_eintraege_zeitraum(
             params += [f"%{name_suche.strip()}%", f"%{name_suche.strip()}%"]
         sql += " ORDER BY m.nachname, m.vorname, de.datum"
         return conn.execute(sql, params).fetchall()
+
+
+def get_eintraege_mitarbeiter_monat(
+    mitarbeiter_id: int, jahr: int, monat: int
+) -> list[sqlite3.Row]:
+    """Alle Einträge eines Mitarbeiters in einem bestimmten Monat, sortiert nach Datum."""
+    von_datum = f"{jahr:04d}-{monat:02d}-01"
+    bis_datum = f"{jahr:04d}-{monat:02d}-{_cal.monthrange(jahr, monat)[1]:02d}"
+    with get_connection() as conn:
+        return conn.execute(
+            """
+            SELECT de.id, de.datum, de.schicht_code, de.beginn_zeit, de.ende_zeit,
+                   de.ist_geaendert, de.ist_entfernt, de.kommentar,
+                   m.id AS mitarbeiter_id, m.nachname, m.vorname, m.gruppe
+            FROM dienstplan_eintraege de
+            JOIN mitarbeiter m ON m.id = de.mitarbeiter_id
+            WHERE de.mitarbeiter_id = ? AND de.datum BETWEEN ? AND ?
+            ORDER BY de.datum
+            """,
+            (mitarbeiter_id, von_datum, bis_datum),
+        ).fetchall()
 
 
 def get_originale_aenderungen_monat(

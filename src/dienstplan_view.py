@@ -1839,6 +1839,240 @@ class ZeitraumSucheWidget(QWidget):
         )
 
 
+# ── Mitarbeiter-Kalender-Widget ───────────────────────────────────────────────
+
+class MitarbeiterKalenderWidget(QWidget):
+    """Übersichtlicher Monatskalender für einen einzelnen Mitarbeiter.
+    Zeigt alle Dienste eines Monats im klassischen Kalender-Raster (Mo–So)."""
+
+    _MONATE = [
+        "Januar", "Februar", "März", "April", "Mai", "Juni",
+        "Juli", "August", "September", "Oktober", "November", "Dezember",
+    ]
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._mitarbeiter_id: int | None = None
+        self._mitarbeiter_name: str = ""
+        self._schicht_codes: dict = {}
+        self._aktueller_monat = QDate.currentDate()
+        self._build_ui()
+
+    def _build_ui(self):
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 4, 0, 4)
+        layout.setSpacing(6)
+
+        # ── Header: Name + Monats-Navigation ────────────────────────────────
+        header = QHBoxLayout()
+
+        self.lbl_name = QLabel("")
+        self.lbl_name.setStyleSheet(
+            "font-size: 15pt; font-weight: bold; color: #1a2b3c; padding: 0 4px;"
+        )
+        header.addWidget(self.lbl_name)
+        header.addStretch()
+
+        self.btn_prev = QPushButton("◀")
+        self.btn_prev.setProperty("flat", "true")
+        self.btn_prev.setFixedWidth(34)
+        self.btn_prev.setToolTip("Vorheriger Monat")
+        self.btn_prev.clicked.connect(self._monat_zurueck)
+        header.addWidget(self.btn_prev)
+
+        self.lbl_monat = QLabel("")
+        self.lbl_monat.setStyleSheet(
+            "font-size: 13pt; font-weight: bold; color: #1a2b3c; padding: 0 14px;"
+        )
+        self.lbl_monat.setMinimumWidth(190)
+        self.lbl_monat.setAlignment(Qt.AlignCenter)
+        header.addWidget(self.lbl_monat)
+
+        self.btn_next = QPushButton("▶")
+        self.btn_next.setProperty("flat", "true")
+        self.btn_next.setFixedWidth(34)
+        self.btn_next.setToolTip("Nächster Monat")
+        self.btn_next.clicked.connect(self._monat_vor)
+        header.addWidget(self.btn_next)
+
+        layout.addLayout(header)
+
+        # ── Kalender-Raster ──────────────────────────────────────────────────
+        self.tabelle = QTableWidget()
+        self.tabelle.setColumnCount(7)
+        self.tabelle.setHorizontalHeaderLabels(
+            ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"]
+        )
+        hdr = self.tabelle.horizontalHeader()
+        hdr.setSectionResizeMode(QHeaderView.Stretch)
+        hdr.setDefaultAlignment(Qt.AlignCenter)
+        self.tabelle.verticalHeader().setVisible(False)
+        self.tabelle.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.tabelle.setSelectionMode(QTableWidget.NoSelection)
+        self.tabelle.setShowGrid(True)
+        self.tabelle.setStyleSheet("""
+            QTableWidget {
+                background-color: #ffffff;
+                gridline-color: #d0d8e4;
+            }
+            QHeaderView::section {
+                background-color: #1565a8;
+                color: #ffffff;
+                border: none;
+                border-right: 1px solid #0d4a8a;
+                padding: 5px 4px;
+                font-size: 11px;
+                font-weight: bold;
+            }
+        """)
+        layout.addWidget(self.tabelle, stretch=1)
+
+        self.lbl_status = QLabel("")
+        self.lbl_status.setStyleSheet(
+            f"color: {CD.HELL_TEXT_MUTED}; font-size: 10pt; padding: 2px 0;"
+        )
+        layout.addWidget(self.lbl_status)
+
+    # ── Öffentliche Schnittstelle ────────────────────────────────────────────
+
+    def lade(self, mitarbeiter_id: int, name: str, schicht_codes: dict):
+        """Lädt den Kalender für den angegebenen Mitarbeiter."""
+        self._mitarbeiter_id = mitarbeiter_id
+        self._mitarbeiter_name = name
+        self._schicht_codes = schicht_codes
+        self.lbl_name.setText(name)
+        self._lade_monat()
+
+    # ── Navigation ───────────────────────────────────────────────────────────
+
+    def _monat_zurueck(self):
+        self._aktueller_monat = self._aktueller_monat.addMonths(-1)
+        self._lade_monat()
+
+    def _monat_vor(self):
+        self._aktueller_monat = self._aktueller_monat.addMonths(1)
+        self._lade_monat()
+
+    # ── Daten laden ──────────────────────────────────────────────────────────
+
+    def _lade_monat(self):
+        if self._mitarbeiter_id is None:
+            return
+        j = self._aktueller_monat.year()
+        m = self._aktueller_monat.month()
+        self.lbl_monat.setText(f"{self._MONATE[m - 1]} {j}")
+        try:
+            eintraege = db.get_eintraege_mitarbeiter_monat(self._mitarbeiter_id, j, m)
+        except Exception as exc:
+            QMessageBox.critical(
+                self, "Fehler", f"Kalender konnte nicht geladen werden:\n{exc}"
+            )
+            return
+        self._render(eintraege, j, m)
+
+    # ── Kalender aufbauen ────────────────────────────────────────────────────
+
+    def _render(self, eintraege: list, jahr: int, monat: int):
+        # Dienst-Lookup per Datum (entfernte Einträge überspringen)
+        dienst_map: dict[str, dict] = {}
+        for row in eintraege:
+            e = dict(row)
+            if not e.get("ist_entfernt"):
+                dienst_map[e["datum"]] = e
+
+        tage      = calendar.monthrange(jahr, monat)[1]
+        erster_wt = calendar.weekday(jahr, monat, 1)   # 0=Mo … 6=So
+        zeilen    = (tage + erster_wt + 6) // 7
+
+        self.tabelle.setRowCount(zeilen)
+        for z in range(zeilen):
+            self.tabelle.setRowHeight(z, 88)
+
+        heute_str = QDate.currentDate().toString("yyyy-MM-dd")
+        n_dienste = 0
+
+        for tag in range(1, tage + 1):
+            datum_str = f"{jahr:04d}-{monat:02d}-{tag:02d}"
+            slot   = erster_wt + tag - 1
+            zeile  = slot // 7
+            spalte = slot % 7
+
+            e         = dienst_map.get(datum_str, {})
+            code      = (e.get("schicht_code") or "").strip()
+            beginn    = e.get("beginn_zeit") or ""
+            ende      = e.get("ende_zeit") or ""
+            geaendert = bool(e.get("ist_geaendert"))
+            ist_heute = (datum_str == heute_str)
+
+            # Farben bestimmen
+            if geaendert and code:
+                bg, fg = "#FFD700", "#333333"
+            elif code:
+                sc = self._schicht_codes.get(code)
+                bg = sc["farbe_bg"] if sc else "#e8f0fe"
+                fg = sc["farbe_fg"] if sc else "#1a2b3c"
+            else:
+                bg = "#f5ecec" if spalte >= 5 else "#ffffff"
+                fg = "#999999"
+
+            # Zeittext kürzen
+            if beginn:
+                z_von = _kurz_zeit(beginn)
+                z_bis = _kurz_zeit(ende) if ende else ""
+                zeiten_text = f"{z_von}–{z_bis}" if z_bis else z_von
+            else:
+                zeiten_text = ""
+
+            # Heute-Rahmen
+            rahmen_css = "border: 2px solid #e2001a;" if ist_heute else ""
+            tag_farbe  = "#e2001a" if ist_heute else "#888888"
+
+            # HTML-Inhalt der Zelle
+            code_html  = (
+                f'<div style="font-size:17pt;font-weight:bold;color:{fg};'
+                f'text-align:center;line-height:1.15;margin-top:2px;">{code}</div>'
+                if code else ""
+            )
+            zeiten_html = (
+                f'<div style="font-size:9pt;color:{fg};text-align:center;">'
+                f'{zeiten_text}</div>'
+                if zeiten_text else ""
+            )
+            html = (
+                f'<div style="padding:2px 4px;">'
+                f'<div style="font-size:9pt;font-weight:bold;color:{tag_farbe};'
+                f'text-align:right;line-height:1.2;">{tag}</div>'
+                f'{code_html}{zeiten_html}'
+                f'</div>'
+            )
+
+            lbl = QLabel(html)
+            lbl.setAlignment(Qt.AlignTop)
+            lbl.setStyleSheet(f"background:{bg}; {rahmen_css}")
+            self.tabelle.setCellWidget(zeile, spalte, lbl)
+
+            if code:
+                n_dienste += 1
+
+        # Leere Zellen vor dem 1.
+        for slot in range(erster_wt):
+            lbl = QLabel()
+            lbl.setStyleSheet("background:#f0f0f0;")
+            self.tabelle.setCellWidget(slot // 7, slot % 7, lbl)
+
+        # Leere Zellen nach dem letzten Tag
+        for slot in range(erster_wt + tage, zeilen * 7):
+            lbl = QLabel()
+            lbl.setStyleSheet("background:#f0f0f0;")
+            self.tabelle.setCellWidget(slot // 7, slot % 7, lbl)
+
+        self.lbl_status.setText(
+            f"{self._mitarbeiter_name}  ·  {self._MONATE[monat - 1]} {jahr}  ·  "
+            f"{n_dienste} Dienst{'e' if n_dienste != 1 else ''}  ·  "
+            f"Heute: {QDate.currentDate().toString('dd.MM.yyyy')}"
+        )
+
+
 # ── Hilfsfunktion ─────────────────────────────────────────────────────────────
 
 def _format_datum(datum: str) -> str:
@@ -1867,6 +2101,7 @@ class DienstplanView(QWidget):
         self._aktuelles_datum = QDate.currentDate()
         self._ansicht = "tagesplan"
         self._ansicht_vor_zeitraum = "tagesplan"
+        self._ansicht_vor_ma_kalender = "tagesplan"
         self._build_ui()
         self._lade_schicht_codes()
         self._lade_daten()
@@ -2008,6 +2243,8 @@ class DienstplanView(QWidget):
         self.stacked.addWidget(self.monatsplan_widget)   # Index 1
         self.zeitraum_widget = ZeitraumSucheWidget()
         self.stacked.addWidget(self.zeitraum_widget)     # Index 2
+        self.ma_kalender_widget = MitarbeiterKalenderWidget()
+        self.stacked.addWidget(self.ma_kalender_widget)  # Index 3
         layout.addWidget(self.stacked, stretch=1)
 
     # ── Daten laden ──────────────────────────────────────────────────────────
@@ -2065,7 +2302,9 @@ class DienstplanView(QWidget):
             self.datum_edit.setVisible(False)
             self.edt_suche.setVisible(False)
             self.btn_zeitraum_suche.setVisible(False)
+            self.btn_ma_kalender.setVisible(False)
             self.btn_zeitraum_zurueck.setVisible(False)
+            self.btn_ma_kalender_zurueck.setVisible(False)
             self.btn_monat_prev.setVisible(True)
             self.btn_monat_next.setVisible(True)
             self.lbl_monat_name.setVisible(True)
@@ -2080,7 +2319,9 @@ class DienstplanView(QWidget):
             self.datum_edit.setVisible(True)
             self.edt_suche.setVisible(True)
             self.btn_zeitraum_suche.setVisible(True)
+            self.btn_ma_kalender.setVisible(True)
             self.btn_zeitraum_zurueck.setVisible(False)
+            self.btn_ma_kalender_zurueck.setVisible(False)
             self.btn_monat_prev.setVisible(False)
             self.btn_monat_next.setVisible(False)
             self.lbl_monat_name.setVisible(False)
@@ -2118,7 +2359,9 @@ class DienstplanView(QWidget):
         self.datum_edit.setVisible(False)
         self.edt_suche.setVisible(False)
         self.btn_zeitraum_suche.setVisible(False)
+        self.btn_ma_kalender.setVisible(False)
         self.btn_zeitraum_zurueck.setVisible(True)
+        self.btn_ma_kalender_zurueck.setVisible(False)
         self.btn_toggle.setVisible(False)
         self.btn_monat_prev.setVisible(False)
         self.btn_monat_next.setVisible(False)
@@ -2197,6 +2440,8 @@ class DienstplanView(QWidget):
             self.datum_edit.setVisible(False)
             self.edt_suche.setVisible(False)
             self.btn_zeitraum_suche.setVisible(False)
+            self.btn_ma_kalender.setVisible(False)
+            self.btn_ma_kalender_zurueck.setVisible(False)
             self.btn_monat_prev.setVisible(True)
             self.btn_monat_next.setVisible(True)
             self.lbl_monat_name.setVisible(True)
@@ -2212,6 +2457,113 @@ class DienstplanView(QWidget):
             self.datum_edit.setVisible(True)
             self.edt_suche.setVisible(True)
             self.btn_zeitraum_suche.setVisible(True)
+            self.btn_ma_kalender.setVisible(True)
+            self.btn_ma_kalender_zurueck.setVisible(False)
+            self.btn_monat_prev.setVisible(False)
+            self.btn_monat_next.setVisible(False)
+            self.lbl_monat_name.setVisible(False)
+            self.cmb_monat.setVisible(False)
+            self.spin_jahr.setVisible(False)
+
+    def _oeffne_ma_kalender(self):
+        """Sucht Mitarbeiter nach dem Suchtext und öffnet die Kalenderansicht."""
+        suchtext = self.edt_suche.text().strip()
+        if not suchtext:
+            QMessageBox.information(
+                self, "Kein Name",
+                "Bitte zuerst einen Namen in das Suchfeld eingeben."
+            )
+            return
+        try:
+            treffer = db.suche_mitarbeiter(suchtext)
+        except Exception as exc:
+            QMessageBox.critical(self, "Fehler", f"Suche fehlgeschlagen:\n{exc}")
+            return
+        if not treffer:
+            QMessageBox.information(
+                self, "Nicht gefunden",
+                f"Kein Mitarbeiter gefunden f\u00fcr: \u201e{suchtext}\u201c"
+            )
+            return
+
+        if len(treffer) == 1:
+            ma = dict(treffer[0])
+        else:
+            # Bei mehreren Treffern: Auswahl-Menü
+            menu = QMenu(self)
+            action_zu_ma: dict = {}
+            for row in treffer:
+                r = dict(row)
+                name   = f"{r['nachname']} {r['vorname']}"
+                gruppe = r.get("gruppe") or ""
+                label  = f"{name}  ({gruppe})" if gruppe else name
+                act    = menu.addAction(label)
+                action_zu_ma[act] = r
+            btn_pos = self.btn_ma_kalender.mapToGlobal(
+                self.btn_ma_kalender.rect().bottomLeft()
+            )
+            chosen = menu.exec(btn_pos)
+            if chosen is None:
+                return
+            ma = action_zu_ma[chosen]
+
+        self._ansicht_vor_ma_kalender = self._ansicht
+        self._ansicht = "ma_kalender"
+        self.ma_kalender_widget.lade(
+            ma["id"],
+            f"{ma['nachname']} {ma['vorname']}",
+            self._schicht_codes,
+        )
+        self.stacked.setCurrentIndex(3)
+        # Toolbar anpassen
+        self.btn_prev.setVisible(False)
+        self.btn_next.setVisible(False)
+        self.datum_edit.setVisible(False)
+        self.edt_suche.setVisible(False)
+        self.btn_zeitraum_suche.setVisible(False)
+        self.btn_ma_kalender.setVisible(False)
+        self.btn_zeitraum_zurueck.setVisible(False)
+        self.btn_ma_kalender_zurueck.setVisible(True)
+        self.btn_toggle.setVisible(False)
+        self.btn_monat_prev.setVisible(False)
+        self.btn_monat_next.setVisible(False)
+        self.lbl_monat_name.setVisible(False)
+        self.cmb_monat.setVisible(False)
+        self.spin_jahr.setVisible(False)
+
+    def _ma_kalender_schliessen(self):
+        """Kehrt vom Mitarbeiter-Kalender zur vorherigen Ansicht zurück."""
+        vorher = getattr(self, "_ansicht_vor_ma_kalender", "tagesplan")
+        self.btn_ma_kalender_zurueck.setVisible(False)
+        self.btn_toggle.setVisible(True)
+        if vorher == "monatsplan":
+            self._ansicht = "monatsplan"
+            self.stacked.setCurrentIndex(1)
+            self.btn_toggle.setText("Tagesansicht")
+            self.btn_prev.setVisible(False)
+            self.btn_next.setVisible(False)
+            self.datum_edit.setVisible(False)
+            self.edt_suche.setVisible(False)
+            self.btn_zeitraum_suche.setVisible(False)
+            self.btn_ma_kalender.setVisible(False)
+            self.btn_zeitraum_zurueck.setVisible(False)
+            self.btn_monat_prev.setVisible(True)
+            self.btn_monat_next.setVisible(True)
+            self.lbl_monat_name.setVisible(True)
+            self.cmb_monat.setVisible(True)
+            self.spin_jahr.setVisible(True)
+            self._aktualisiere_monat_label()
+        else:
+            self._ansicht = "tagesplan"
+            self.stacked.setCurrentIndex(0)
+            self.btn_toggle.setText("Monatsansicht")
+            self.btn_prev.setVisible(True)
+            self.btn_next.setVisible(True)
+            self.datum_edit.setVisible(True)
+            self.edt_suche.setVisible(True)
+            self.btn_zeitraum_suche.setVisible(True)
+            self.btn_ma_kalender.setVisible(True)
+            self.btn_zeitraum_zurueck.setVisible(False)
             self.btn_monat_prev.setVisible(False)
             self.btn_monat_next.setVisible(False)
             self.lbl_monat_name.setVisible(False)
