@@ -2241,6 +2241,19 @@ class DienstplanView(QWidget):
         self.btn_zeitraum_suche.clicked.connect(self._oeffne_zeitraum_suche)
         toolbar.addWidget(self.btn_zeitraum_suche)
 
+        self.btn_ma_kalender = QPushButton("📅 MA-Kalender")
+        self.btn_ma_kalender.setProperty("secondary", "true")
+        self.btn_ma_kalender.setToolTip("Kalenderansicht für den gesuchten Mitarbeiter anzeigen")
+        self.btn_ma_kalender.clicked.connect(self._oeffne_ma_kalender)
+        toolbar.addWidget(self.btn_ma_kalender)
+
+        self.btn_ma_kalender_zurueck = QPushButton("← Tagesansicht")
+        self.btn_ma_kalender_zurueck.setProperty("secondary", "true")
+        self.btn_ma_kalender_zurueck.setToolTip("Zurück zur vorherigen Ansicht")
+        self.btn_ma_kalender_zurueck.setVisible(False)
+        self.btn_ma_kalender_zurueck.clicked.connect(self._ma_kalender_schliessen)
+        toolbar.addWidget(self.btn_ma_kalender_zurueck)
+
         toolbar.addSpacing(8)
 
         # Ansicht-Toggle
