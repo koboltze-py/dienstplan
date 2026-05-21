@@ -1133,6 +1133,35 @@ def get_eintraege_mitarbeiter_monat(
         ).fetchall()
 
 
+def get_changes_fuer_mitarbeiter_monat(
+    mitarbeiter_id: int, jahr: int, monat: int
+) -> dict[str, str]:
+    """Aktuellste EDIT-Änderungsbeschreibung je Datum für einen Mitarbeiter im Monat.
+    Rückgabe: {datum_str: beschreibung}"""
+    von_datum = f"{jahr:04d}-{monat:02d}-01"
+    bis_datum = f"{jahr:04d}-{monat:02d}-{_cal.monthrange(jahr, monat)[1]:02d}"
+    with get_connection() as conn:
+        rows = conn.execute(
+            """
+            SELECT e.datum, c.beschreibung
+            FROM changes c
+            JOIN dienstplan_eintraege e ON e.id = c.datensatz_id
+            WHERE e.mitarbeiter_id = ?
+              AND e.datum BETWEEN ? AND ?
+              AND c.tabelle = 'dienstplan_eintraege'
+              AND c.aktion = 'EDIT'
+            ORDER BY e.datum, c.zeitstempel DESC
+            """,
+            (mitarbeiter_id, von_datum, bis_datum),
+        ).fetchall()
+    result: dict[str, str] = {}
+    for row in rows:
+        datum = row["datum"]
+        if datum not in result:          # nur aktuellsten Eintrag pro Tag
+            result[datum] = row["beschreibung"] or ""
+    return result
+
+
 def get_originale_aenderungen_monat(
     jahr: int, monat: int
 ) -> dict[int, dict]:

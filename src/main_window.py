@@ -27,7 +27,7 @@ class MainWindow(QMainWindow):
     """
 
     SIDEBAR_WIDTH = 210
-    FENSTER_TITEL = "DienstplanEdit – DRK Köln PRM"
+    FENSTER_TITEL = "DienstplanEdit – DRK Köln PRM  [α Alpha]"
 
     def __init__(self):
         super().__init__()
@@ -74,7 +74,7 @@ class MainWindow(QMainWindow):
 
         # Logo / Titel
         header = QWidget()
-        header.setFixedHeight(72)
+        header.setFixedHeight(88)
         header.setStyleSheet(f"background-color: {CD.ROT};")
         h_lay = QVBoxLayout(header)
         h_lay.setContentsMargins(0, 8, 0, 8)
@@ -89,6 +89,12 @@ class MainWindow(QMainWindow):
         lbl2.setStyleSheet("color: #FFCCCC; font-size: 9pt; padding: 0 12px;")
         lbl2.setAlignment(Qt.AlignCenter)
         h_lay.addWidget(lbl2)
+        lbl_alpha = QLabel("α Alpha-Version")
+        lbl_alpha.setStyleSheet(
+            "color: #FFE08A; font-size: 8pt; font-weight: bold; padding: 0 12px;"
+        )
+        lbl_alpha.setAlignment(Qt.AlignCenter)
+        h_lay.addWidget(lbl_alpha)
         layout.addWidget(header)
         layout.addSpacing(10)
 

@@ -1962,17 +1962,19 @@ class MitarbeiterKalenderWidget(QWidget):
         m = self._aktueller_monat.month()
         self.lbl_monat.setText(f"{self._MONATE[m - 1]} {j}")
         try:
-            eintraege = db.get_eintraege_mitarbeiter_monat(self._mitarbeiter_id, j, m)
+            eintraege   = db.get_eintraege_mitarbeiter_monat(self._mitarbeiter_id, j, m)
+            changes_map = db.get_changes_fuer_mitarbeiter_monat(self._mitarbeiter_id, j, m)
         except Exception as exc:
             QMessageBox.critical(
                 self, "Fehler", f"Kalender konnte nicht geladen werden:\n{exc}"
             )
             return
-        self._render(eintraege, j, m)
+        self._render(eintraege, j, m, changes_map)
 
     # ── Kalender aufbauen ────────────────────────────────────────────────────
 
-    def _render(self, eintraege: list, jahr: int, monat: int):
+    def _render(self, eintraege: list, jahr: int, monat: int,
+                changes_map: dict | None = None):
         # Dienst-Lookup per Datum (entfernte Einträge überspringen)
         dienst_map: dict[str, dict] = {}
         for row in eintraege:
@@ -1986,7 +1988,7 @@ class MitarbeiterKalenderWidget(QWidget):
 
         self.tabelle.setRowCount(zeilen)
         for z in range(zeilen):
-            self.tabelle.setRowHeight(z, 88)
+            self.tabelle.setRowHeight(z, 96)
 
         heute_str = QDate.currentDate().toString("yyyy-MM-dd")
         n_dienste = 0
@@ -2023,6 +2025,37 @@ class MitarbeiterKalenderWidget(QWidget):
             else:
                 zeiten_text = ""
 
+            # Änderungstext aus changes_map extrahieren
+            aenderung_html = ""
+            tooltip_text   = ""
+            if geaendert and changes_map:
+                bschr = changes_map.get(datum_str, "")
+                if bschr:
+                    tooltip_text = bschr
+                    # Kompaktdarstellung: "Name am D: ALT → NEU" → "ALT → NEU"
+                    if ": " in bschr:
+                        kurzinfo = bschr.split(": ", 1)[-1]
+                    else:
+                        kurzinfo = bschr
+                    # Schichtcodes extrahieren: "F 07:00–15:00 → S 13:00" → "F → S"
+                    teile = kurzinfo.split(" → ")
+                    if len(teile) == 2:
+                        alt_k = teile[0].split()[0] if teile[0].split() else teile[0]
+                        neu_k = teile[1].split()[0] if teile[1].split() else teile[1]
+                        kurzinfo = f"{alt_k} → {neu_k}"
+                    if len(kurzinfo) > 20:
+                        kurzinfo = kurzinfo[:19] + "\u2026"
+                    aenderung_html = (
+                        f'<div style="font-size:8pt;color:#555555;'
+                        f'text-align:center;line-height:1.2;">'
+                        f'\u270e {kurzinfo}</div>'
+                    )
+                else:
+                    aenderung_html = (
+                        '<div style="font-size:8pt;color:#555555;'
+                        'text-align:center;line-height:1.2;">\u270e ge\u00e4ndert</div>'
+                    )
+
             # Heute-Rahmen
             rahmen_css = "border: 2px solid #e2001a;" if ist_heute else ""
             tag_farbe  = "#e2001a" if ist_heute else "#888888"
@@ -2042,13 +2075,15 @@ class MitarbeiterKalenderWidget(QWidget):
                 f'<div style="padding:2px 4px;">'
                 f'<div style="font-size:9pt;font-weight:bold;color:{tag_farbe};'
                 f'text-align:right;line-height:1.2;">{tag}</div>'
-                f'{code_html}{zeiten_html}'
+                f'{code_html}{zeiten_html}{aenderung_html}'
                 f'</div>'
             )
 
             lbl = QLabel(html)
             lbl.setAlignment(Qt.AlignTop)
             lbl.setStyleSheet(f"background:{bg}; {rahmen_css}")
+            if tooltip_text:
+                lbl.setToolTip(tooltip_text)
             self.tabelle.setCellWidget(zeile, spalte, lbl)
 
             if code:
