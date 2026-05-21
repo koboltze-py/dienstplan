@@ -1413,6 +1413,19 @@ class TagesplanWidget(QWidget):
         if mw and hasattr(mw, "set_status"):
             mw.set_status(f"Rückgängig: {op.get('beschreibung', '')}", 4000)
 
+def _kurz_zeit(z: str) -> str:
+    """Wandelt 'HH:MM' in Kurzform um: '07:00' → '7', '07:30' → '7:30'.
+    Passt in schmale (54px) Monatsrasterspalten."""
+    if not z:
+        return ""
+    h, _, m = z.partition(":")
+    try:
+        h_int = int(h)
+        return str(h_int) if m == "00" else f"{h_int}:{m}"
+    except ValueError:
+        return z
+
+
 class MonatsplanWidget(QWidget):
     """Kalender-Raster-Ansicht: Name | Gr. | Tag 1 … Tag 31."""
 
@@ -1546,9 +1559,11 @@ class MonatsplanWidget(QWidget):
                 kommentar  = eintrag.get("kommentar", "") or ""
                 eintrag_id = eintrag.get("id")
 
-                # Zelltext: Code + Uhrzeiten (zweizeilig)
+                # Zelltext: Code + Uhrzeiten (zweizeilig, gekürzt für schmale Spalten)
                 if code and beginn:
-                    zeiten = f"{beginn}–{ende}" if ende else beginn
+                    z_von = _kurz_zeit(beginn)
+                    z_bis = _kurz_zeit(ende) if ende else ""
+                    zeiten = f"{z_von}–{z_bis}" if z_bis else z_von
                     cell_text = f"{code}\n{zeiten}"
                 else:
                     cell_text = code
@@ -1605,7 +1620,7 @@ class MonatsplanWidget(QWidget):
                         orig_beg   = orig.get("alte_beginn", "")
                         orig_end   = orig.get("alte_ende", "")
                         if orig_code and orig_beg:
-                            z = f"{orig_beg}–{orig_end}" if orig_end else orig_beg
+                            z = f"{_kurz_zeit(orig_beg)}–{_kurz_zeit(orig_end)}" if orig_end else _kurz_zeit(orig_beg)
                             orig_text = f"{orig_code}\n{z}"
                         else:
                             orig_text = orig_code
@@ -1620,6 +1635,11 @@ class MonatsplanWidget(QWidget):
                         )
 
                 tabellen_zeile += 1
+
+        # Zeilenhöhen anpassen: normale Zeilen nach Inhalt, Änderungszeilen fix
+        for z in range(self.tabelle.rowCount()):
+            if z not in self._aenderungszeilen:
+                self.tabelle.resizeRowToContents(z)
 
         monate = [
             "Januar", "Februar", "März", "April", "Mai", "Juni",
