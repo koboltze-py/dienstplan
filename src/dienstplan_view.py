@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (
     QTableWidget, QTableWidgetItem, QComboBox, QLineEdit,
     QDialog, QTextEdit, QMessageBox, QApplication, QFrame,
     QHeaderView, QDateEdit, QStackedWidget, QSizePolicy,
-    QAbstractItemView, QMenu,
+    QAbstractItemView, QMenu, QSpinBox,
 )
 from PySide6.QtCore import Qt, QDate, Signal
 from PySide6.QtGui import QColor, QFont
@@ -1702,6 +1702,143 @@ class MonatsplanWidget(QWidget):
             )
 
 
+
+# ── Zeitraum-Suche-Widget (Inline-Ansicht) ───────────────────────────────────
+
+class ZeitraumSucheWidget(QWidget):
+    """Inline-Ansicht der Zeitraum-Suche – direkt im Haupt-StackedWidget."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._build_ui()
+
+    def _build_ui(self):
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 4, 0, 0)
+        layout.setSpacing(8)
+
+        # ── Filterzeile ──────────────────────────────────────────────────────
+        filter_layout = QHBoxLayout()
+        filter_layout.addWidget(QLabel("Name:"))
+        self.edt_name = QLineEdit()
+        self.edt_name.setPlaceholderText("Name eingeben …")
+        self.edt_name.setMinimumWidth(150)
+        self.edt_name.returnPressed.connect(self._suchen)
+        filter_layout.addWidget(self.edt_name)
+
+        filter_layout.addSpacing(12)
+        filter_layout.addWidget(QLabel("Von:"))
+        self.datum_von = QDateEdit()
+        self.datum_von.setCalendarPopup(True)
+        self.datum_von.setDisplayFormat("dd.MM.yyyy")
+        self.datum_von.setDate(QDate.currentDate().addDays(-14))
+        filter_layout.addWidget(self.datum_von)
+
+        filter_layout.addWidget(QLabel("Bis:"))
+        self.datum_bis = QDateEdit()
+        self.datum_bis.setCalendarPopup(True)
+        self.datum_bis.setDisplayFormat("dd.MM.yyyy")
+        self.datum_bis.setDate(QDate.currentDate().addDays(14))
+        filter_layout.addWidget(self.datum_bis)
+
+        filter_layout.addSpacing(8)
+        self.btn_suchen = QPushButton("Suchen")
+        self.btn_suchen.clicked.connect(self._suchen)
+        filter_layout.addWidget(self.btn_suchen)
+        filter_layout.addStretch()
+        layout.addLayout(filter_layout)
+
+        # ── Ergebnis-Tabelle ─────────────────────────────────────────────────
+        self.tabelle = QTableWidget()
+        self.tabelle.setColumnCount(7)
+        self.tabelle.setHorizontalHeaderLabels(
+            ["Name", "Datum", "Dienst", "Von", "Bis", "Geändert", "Entfernt"]
+        )
+        hdr = self.tabelle.horizontalHeader()
+        hdr.setSectionResizeMode(0, QHeaderView.Stretch)
+        hdr.setSectionResizeMode(1, QHeaderView.ResizeToContents)
+        hdr.setSectionResizeMode(2, QHeaderView.Fixed)
+        hdr.resizeSection(2, 65)
+        hdr.setSectionResizeMode(3, QHeaderView.Fixed)
+        hdr.resizeSection(3, 65)
+        hdr.setSectionResizeMode(4, QHeaderView.Fixed)
+        hdr.resizeSection(4, 65)
+        hdr.setSectionResizeMode(5, QHeaderView.Fixed)
+        hdr.resizeSection(5, 72)
+        hdr.setSectionResizeMode(6, QHeaderView.Fixed)
+        hdr.resizeSection(6, 72)
+        self.tabelle.verticalHeader().setVisible(False)
+        self.tabelle.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.tabelle.setSelectionBehavior(QTableWidget.SelectRows)
+        self.tabelle.setAlternatingRowColors(False)
+        self.tabelle.setStyleSheet("""
+            QTableWidget { font-size: 12px; gridline-color: #e8ecf0; }
+            QHeaderView::section {
+                background-color: #f0f4f8;
+                color: #1a2b3c;
+                border-bottom: 1px solid #c8d4e0;
+                padding: 3px 6px;
+                font-weight: bold;
+            }
+        """)
+        layout.addWidget(self.tabelle)
+
+        self.lbl_status = QLabel("")
+        self.lbl_status.setStyleSheet(
+            f"color: {CD.HELL_TEXT_MUTED}; font-size: 10pt; padding: 2px 0;"
+        )
+        layout.addWidget(self.lbl_status)
+
+    def lade(self, name_filter: str = ""):
+        """Setzt den Namen-Filter und sucht automatisch wenn Name vorhanden."""
+        self.edt_name.setText(name_filter)
+        if name_filter.strip():
+            self._suchen()
+        else:
+            self.lbl_status.setText("Namen eingeben und auf Suchen klicken.")
+
+    def _suchen(self):
+        name = self.edt_name.text().strip()
+        von  = self.datum_von.date().toString("yyyy-MM-dd")
+        bis  = self.datum_bis.date().toString("yyyy-MM-dd")
+        try:
+            eintraege = db.get_eintraege_zeitraum(von, bis, name)
+        except Exception as exc:
+            QMessageBox.critical(self, "Fehler", f"Suche fehlgeschlagen:\n{exc}")
+            return
+
+        self.tabelle.setRowCount(len(eintraege))
+        for zeile, row in enumerate(eintraege):
+            e = dict(row)
+            name_text = f"{e.get('nachname', '')} {e.get('vorname', '')}".strip()
+            vals = [
+                name_text,
+                _format_datum(e.get("datum", "")),
+                e.get("schicht_code", "") or "",
+                e.get("beginn_zeit", "") or "",
+                e.get("ende_zeit", "") or "",
+                "✓" if e.get("ist_geaendert") else "",
+                "✕" if e.get("ist_entfernt") else "",
+            ]
+            for col, val in enumerate(vals):
+                item = QTableWidgetItem(val)
+                if col >= 2:
+                    item.setTextAlignment(Qt.AlignCenter)
+                if e.get("ist_entfernt"):
+                    item.setBackground(QColor("#E0E0E0"))
+                    item.setForeground(QColor("#888888"))
+                elif e.get("ist_geaendert"):
+                    item.setBackground(QColor("#FFF3CD"))
+                    item.setForeground(QColor("#5c4200"))
+                self.tabelle.setItem(zeile, col, item)
+
+        self.lbl_status.setText(
+            f"{len(eintraege)} Einträge  ·  "
+            f"{_format_datum(von)} – {_format_datum(bis)}"
+            + (f"  ·  Name: \"{name}\"" if name else "")
+        )
+
+
 # ── Hilfsfunktion ─────────────────────────────────────────────────────────────
 
 def _format_datum(datum: str) -> str:
@@ -1729,6 +1866,7 @@ class DienstplanView(QWidget):
         self._schicht_codes_liste: list = []
         self._aktuelles_datum = QDate.currentDate()
         self._ansicht = "tagesplan"
+        self._ansicht_vor_zeitraum = "tagesplan"
         self._build_ui()
         self._lade_schicht_codes()
         self._lade_daten()
@@ -1784,7 +1922,41 @@ class DienstplanView(QWidget):
         self.btn_monat_next.setVisible(False)
         toolbar.addWidget(self.btn_monat_next)
 
+        # Monatsname-Label + Direkt-Auswahl (nur Monatsplan sichtbar)
+        self.lbl_monat_name = QLabel("")
+        self.lbl_monat_name.setStyleSheet(
+            "font-weight: bold; font-size: 13pt; color: #1a2b3c; padding: 0 8px;"
+        )
+        self.lbl_monat_name.setVisible(False)
+        toolbar.addWidget(self.lbl_monat_name)
+
+        self.cmb_monat = QComboBox()
+        self.cmb_monat.addItems([
+            "Januar", "Februar", "März", "April", "Mai", "Juni",
+            "Juli", "August", "September", "Oktober", "November", "Dezember",
+        ])
+        self.cmb_monat.setMinimumWidth(105)
+        self.cmb_monat.setVisible(False)
+        self.cmb_monat.currentIndexChanged.connect(self._monat_auswaehlen)
+        toolbar.addWidget(self.cmb_monat)
+
+        self.spin_jahr = QSpinBox()
+        self.spin_jahr.setRange(2020, 2040)
+        self.spin_jahr.setValue(QDate.currentDate().year())
+        self.spin_jahr.setFixedWidth(70)
+        self.spin_jahr.setVisible(False)
+        self.spin_jahr.valueChanged.connect(self._monat_auswaehlen)
+        toolbar.addWidget(self.spin_jahr)
+
         toolbar.addStretch()
+
+        # Zurück-Button (nur Zeitraum-Suche sichtbar)
+        self.btn_zeitraum_zurueck = QPushButton("← Tagesansicht")
+        self.btn_zeitraum_zurueck.setProperty("secondary", "true")
+        self.btn_zeitraum_zurueck.setToolTip("Zurück zur Tagesplan-Ansicht")
+        self.btn_zeitraum_zurueck.setVisible(False)
+        self.btn_zeitraum_zurueck.clicked.connect(self._zeitraum_schliessen)
+        toolbar.addWidget(self.btn_zeitraum_zurueck)
 
         # Name-Suche (nur Tagesplan sinnvoll)
         self.edt_suche = QLineEdit()
@@ -1834,6 +2006,8 @@ class DienstplanView(QWidget):
         self.monatsplan_widget = MonatsplanWidget()
         self.stacked.addWidget(self.tagesplan_widget)    # Index 0
         self.stacked.addWidget(self.monatsplan_widget)   # Index 1
+        self.zeitraum_widget = ZeitraumSucheWidget()
+        self.stacked.addWidget(self.zeitraum_widget)     # Index 2
         layout.addWidget(self.stacked, stretch=1)
 
     # ── Daten laden ──────────────────────────────────────────────────────────
@@ -1853,9 +2027,10 @@ class DienstplanView(QWidget):
             if self._ansicht == "tagesplan":
                 datum_str = self._aktuelles_datum.toString("yyyy-MM-dd")
                 self.tagesplan_widget.lade_datum(datum_str)
-            else:
+            elif self._ansicht == "monatsplan":
                 j = self._aktuelles_datum.year()
                 m = self._aktuelles_datum.month()
+                self._aktualisiere_monat_label()
                 self.monatsplan_widget.lade_monat(j, m, self._schicht_codes)
         finally:
             QApplication.restoreOverrideCursor()
@@ -1890,8 +2065,12 @@ class DienstplanView(QWidget):
             self.datum_edit.setVisible(False)
             self.edt_suche.setVisible(False)
             self.btn_zeitraum_suche.setVisible(False)
+            self.btn_zeitraum_zurueck.setVisible(False)
             self.btn_monat_prev.setVisible(True)
             self.btn_monat_next.setVisible(True)
+            self.lbl_monat_name.setVisible(True)
+            self.cmb_monat.setVisible(True)
+            self.spin_jahr.setVisible(True)
         else:
             self._ansicht = "tagesplan"
             self.stacked.setCurrentIndex(0)
@@ -1901,8 +2080,12 @@ class DienstplanView(QWidget):
             self.datum_edit.setVisible(True)
             self.edt_suche.setVisible(True)
             self.btn_zeitraum_suche.setVisible(True)
+            self.btn_zeitraum_zurueck.setVisible(False)
             self.btn_monat_prev.setVisible(False)
             self.btn_monat_next.setVisible(False)
+            self.lbl_monat_name.setVisible(False)
+            self.cmb_monat.setVisible(False)
+            self.spin_jahr.setVisible(False)
         self._lade_daten()
 
     # ── Filter (nur Tagesplan) ───────────────────────────────────────────────
@@ -1924,10 +2107,24 @@ class DienstplanView(QWidget):
     # ── Zeitraum-Suche ───────────────────────────────────────────────────────
 
     def _oeffne_zeitraum_suche(self):
-        """Zeitraum-Suchdialog öffnen, Name-Filter vorbelegen."""
+        """Zeitraum-Suche inline anzeigen, Name-Filter vorbelegen."""
         name = self.edt_suche.text().strip()
-        dlg = ZeitraumSucheDialog(name_filter=name, parent=self)
-        dlg.exec()
+        self._ansicht_vor_zeitraum = self._ansicht
+        self._ansicht = "zeitraum"
+        self.stacked.setCurrentIndex(2)
+        self.zeitraum_widget.lade(name)
+        self.btn_prev.setVisible(False)
+        self.btn_next.setVisible(False)
+        self.datum_edit.setVisible(False)
+        self.edt_suche.setVisible(False)
+        self.btn_zeitraum_suche.setVisible(False)
+        self.btn_zeitraum_zurueck.setVisible(True)
+        self.btn_toggle.setVisible(False)
+        self.btn_monat_prev.setVisible(False)
+        self.btn_monat_next.setVisible(False)
+        self.lbl_monat_name.setVisible(False)
+        self.cmb_monat.setVisible(False)
+        self.spin_jahr.setVisible(False)
 
     # ── Import / Export ──────────────────────────────────────────────────────
 
@@ -1955,6 +2152,71 @@ class DienstplanView(QWidget):
         dialog.exec()
 
     # ── Öffentliche Schnittstelle ─────────────────────────────────────────────
+
+    def _aktualisiere_monat_label(self):
+        """Aktualisiert Monatsname-Label und Monat/Jahr-Widgets."""
+        _monate = [
+            "Januar", "Februar", "März", "April", "Mai", "Juni",
+            "Juli", "August", "September", "Oktober", "November", "Dezember",
+        ]
+        j = self._aktuelles_datum.year()
+        m = self._aktuelles_datum.month()
+        self.lbl_monat_name.setText(f"{_monate[m - 1]} {j}")
+        self.cmb_monat.blockSignals(True)
+        self.spin_jahr.blockSignals(True)
+        self.cmb_monat.setCurrentIndex(m - 1)
+        self.spin_jahr.setValue(j)
+        self.cmb_monat.blockSignals(False)
+        self.spin_jahr.blockSignals(False)
+
+    def _monat_auswaehlen(self):
+        """Springt direkt zum gewählten Monat/Jahr (Monatsplan-Direkt-Navigation)."""
+        m = self.cmb_monat.currentIndex() + 1
+        j = self.spin_jahr.value()
+        tage = calendar.monthrange(j, m)[1]
+        tag = min(self._aktuelles_datum.day(), tage)
+        neue_datum = QDate(j, m, tag)
+        self._aktuelles_datum = neue_datum
+        # datum_edit synchronisieren ohne Signal-Loop
+        self.datum_edit.blockSignals(True)
+        self.datum_edit.setDate(neue_datum)
+        self.datum_edit.blockSignals(False)
+        self._lade_daten()
+
+    def _zeitraum_schliessen(self):
+        """Kehrt von der Zeitraum-Suche zur vorherigen Ansicht zurück."""
+        vorher = getattr(self, "_ansicht_vor_zeitraum", "tagesplan")
+        self.btn_zeitraum_zurueck.setVisible(False)
+        self.btn_toggle.setVisible(True)
+        if vorher == "monatsplan":
+            self._ansicht = "monatsplan"
+            self.stacked.setCurrentIndex(1)
+            self.btn_toggle.setText("Tagesansicht")
+            self.btn_prev.setVisible(False)
+            self.btn_next.setVisible(False)
+            self.datum_edit.setVisible(False)
+            self.edt_suche.setVisible(False)
+            self.btn_zeitraum_suche.setVisible(False)
+            self.btn_monat_prev.setVisible(True)
+            self.btn_monat_next.setVisible(True)
+            self.lbl_monat_name.setVisible(True)
+            self.cmb_monat.setVisible(True)
+            self.spin_jahr.setVisible(True)
+            self._aktualisiere_monat_label()
+        else:
+            self._ansicht = "tagesplan"
+            self.stacked.setCurrentIndex(0)
+            self.btn_toggle.setText("Monatsansicht")
+            self.btn_prev.setVisible(True)
+            self.btn_next.setVisible(True)
+            self.datum_edit.setVisible(True)
+            self.edt_suche.setVisible(True)
+            self.btn_zeitraum_suche.setVisible(True)
+            self.btn_monat_prev.setVisible(False)
+            self.btn_monat_next.setVisible(False)
+            self.lbl_monat_name.setVisible(False)
+            self.cmb_monat.setVisible(False)
+            self.spin_jahr.setVisible(False)
 
     def aktualisieren(self):
         """Öffentliche Methode zum Neuladen (z.B. nach Import)."""
