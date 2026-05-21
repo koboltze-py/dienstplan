@@ -1906,7 +1906,10 @@ class MitarbeiterKalenderWidget(QWidget):
         hdr = self.tabelle.horizontalHeader()
         hdr.setSectionResizeMode(QHeaderView.Stretch)
         hdr.setDefaultAlignment(Qt.AlignCenter)
-        self.tabelle.verticalHeader().setVisible(False)
+        vhdr = self.tabelle.verticalHeader()
+        vhdr.setDefaultSectionSize(96)
+        vhdr.setSectionResizeMode(QHeaderView.Fixed)
+        vhdr.setVisible(False)
         self.tabelle.setEditTriggers(QTableWidget.NoEditTriggers)
         self.tabelle.setSelectionMode(QTableWidget.NoSelection)
         self.tabelle.setShowGrid(True)
@@ -1986,9 +1989,9 @@ class MitarbeiterKalenderWidget(QWidget):
         erster_wt = calendar.weekday(jahr, monat, 1)   # 0=Mo … 6=So
         zeilen    = (tage + erster_wt + 6) // 7
 
+        # Tabelle vollständig leeren und mit korrekter Zeilenanzahl neu aufbauen
+        self.tabelle.setRowCount(0)
         self.tabelle.setRowCount(zeilen)
-        for z in range(zeilen):
-            self.tabelle.setRowHeight(z, 96)
 
         heute_str = QDate.currentDate().toString("yyyy-MM-dd")
         n_dienste = 0
